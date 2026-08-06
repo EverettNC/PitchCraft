@@ -1,0 +1,115 @@
+:root {
+  color-scheme: dark;
+  --bg: #07101f;
+  --bg-elevated: #0c1628;
+  --bg-subtle: #101c32;
+  --fg: #f4f7fb;
+  --muted: #8ea0b8;
+  --subtle: #5c6f8a;
+  --accent: #3dffc0;
+  --hot: #ff2d55;
+  --border: color-mix(in oklab, var(--fg) 12%, transparent);
+  --border-strong: color-mix(in oklab, var(--fg) 22%, transparent);
+  --radius: 12px;
+  --radius-lg: 16px;
+  --shadow: 0 18px 50px color-mix(in oklab, #000 45%, transparent);
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  line-height: 1.45;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box; }
+html, body, #root { margin: 0; min-height: 100%; background: var(--bg); color: var(--fg); }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+.app-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse at 12% 0%, color-mix(in oklab, var(--accent) 14%, transparent), transparent 42%),
+    radial-gradient(ellipse at 88% 8%, color-mix(in oklab, var(--hot) 10%, transparent), transparent 40%),
+    var(--bg);
+}
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 0.4rem;
+  border-radius: 999px; border: 1px solid var(--border); background: var(--bg-elevated);
+  color: var(--fg); padding: 0.55rem 1rem; font-weight: 600; font-size: 0.9rem;
+  transition: border-color 0.15s, background 0.15s, transform 0.1s;
+}
+.btn:hover { border-color: var(--border-strong); background: var(--bg-subtle); }
+.btn:active { transform: scale(0.98); }
+.btn-primary { background: var(--accent); color: #041018; border-color: transparent; }
+.btn-primary:hover { background: color-mix(in oklab, var(--accent) 88%, white); }
+.btn-ghost { background: transparent; }
+.btn-sm { padding: 0.35rem 0.75rem; font-size: 0.8rem; }
+.btn-icon { width: 2rem; height: 2rem; padding: 0; border-radius: 8px; }
+.field {
+  width: 100%; border: 1px solid var(--border); background: var(--bg-elevated);
+  border-radius: 10px; padding: 0.55rem 0.75rem; outline: none;
+}
+.field:focus { border-color: color-mix(in oklab, var(--accent) 55%, var(--border)); }
+.slide-stage {
+  aspect-ratio: 16 / 9; width: 100%; border-radius: var(--radius-lg);
+  overflow: hidden; background: #000; position: relative;
+}
+.slide-stage iframe {
+  position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000;
+}
+.badge {
+  display: inline-flex; align-items: center; gap: 0.3rem; border-radius: 999px;
+  padding: 0.15rem 0.55rem; font-size: 0.7rem; font-weight: 700;
+  letter-spacing: 0.06em; text-transform: uppercase; border: 1px solid var(--border); color: var(--muted);
+}
+.badge-accent {
+  color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 35%, transparent);
+  background: color-mix(in oklab, var(--accent) 12%, transparent);
+}
+.badge-warn {
+  color: #ffb020;
+  border-color: color-mix(in oklab, #ffb020 35%, transparent);
+  background: color-mix(in oklab, #ffb020 12%, transparent);
+}
+.card {
+  border: 1px solid var(--border); background: var(--bg-elevated);
+  border-radius: var(--radius-lg); overflow: hidden;
+}
+.dropzone {
+  border: 2px dashed var(--border); border-radius: var(--radius-lg);
+  padding: 2rem 1.25rem; text-align: center; background: var(--bg-subtle);
+  transition: border-color 0.15s, background 0.15s;
+}
+.dropzone.active {
+  border-color: var(--accent);
+  background: color-mix(in oklab, var(--accent) 10%, transparent);
+}
+.rail-item {
+  width: 100%; text-align: left; border: 1px solid var(--border);
+  background: var(--bg-elevated); border-radius: 10px; padding: 0.55rem 0.65rem;
+  display: flex; gap: 0.55rem; align-items: flex-start;
+}
+.rail-item.active {
+  border-color: color-mix(in oklab, var(--accent) 55%, var(--border));
+  background: color-mix(in oklab, var(--accent) 8%, var(--bg-elevated));
+}
+.native-slide {
+  width: 100%; height: 100%; padding: clamp(1.25rem, 4vw, 2.5rem);
+  display: flex; flex-direction: column; justify-content: center; gap: 0.65rem;
+}
+.native-slide h1, .native-slide h2 { margin: 0; letter-spacing: -0.03em; line-height: 1.05; }
+.native-slide ul { margin: 0.25rem 0 0; padding-left: 1.15rem; }
+.native-slide li { margin: 0.35rem 0; }
+.dialog-backdrop {
+  position: fixed; inset: 0; background: color-mix(in oklab, #000 55%, transparent);
+  display: grid; place-items: center; z-index: 50; padding: 1rem;
+}
+.dialog {
+  width: min(420px, 100%); background: var(--bg-elevated);
+  border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
+  padding: 1.25rem; box-shadow: var(--shadow);
+}
+.muted { color: var(--muted); }
+.subtle { color: var(--subtle); }
