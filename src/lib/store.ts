@@ -3,38 +3,72 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { idbStorage } from "./idb-storage";
 import {
   createDeck,
+  emptyObject,
   emptySlide,
+  newId,
+  seedFamilyStage,
   type Deck,
-  type Slide,
-  type SlideLayout,
-  type ThemeId,
+  type ObjectType,
+  type StageBg,
+  type StageObject,
+  type StageSlide,
 } from "./types";
 
 type State = {
   decks: Deck[];
   hydrated: boolean;
+  /** Undo stacks per deck id */
+  past: Record<string, StageSlide[][]>;
+  future: Record<string, StageSlide[][]>;
   setHydrated: () => void;
+  seedDemo: () => void;
   addDeck: (deck: Deck) => void;
-  importDeck: (deck: Deck) => void;
   deleteDeck: (id: string) => void;
-  duplicateDeck: (id: string) => Deck | null;
-  updateDeckMeta: (
-    id: string,
-    patch: Partial<Pick<Deck, "title" | "description" | "sharedCss" | "fidelity">>,
-  ) => void;
-  setTheme: (id: string, theme: ThemeId) => void;
-  setSlides: (id: string, slides: Slide[]) => void;
-  addSlide: (deckId: string, layout?: SlideLayout, afterIndex?: number) => void;
+  updateDeckMeta: (id: string, patch: Partial<Pick<Deck, "title" | "description">>) => void;
+  /** Commit a full slides rewrite with undo history */
+  commitSlides: (deckId: string, slides: StageSlide[], coalesceKey?: string) => void;
+  addSlide: (deckId: string, afterIndex?: number) => string;
   removeSlide: (deckId: string, slideId: string) => void;
   duplicateSlide: (deckId: string, slideId: string) => void;
-  updateSlide: (deckId: string, slideId: string, patch: Partial<Slide>) => void;
   reorderSlides: (deckId: string, from: number, to: number) => void;
+  setSlideBg: (deckId: string, slideId: string, bg: StageBg) => void;
+  renameSlide: (deckId: string, slideId: string, name: string) => void;
+  addObject: (deckId: string, slideId: string, type: ObjectType, at?: { x: number; y: number }) => string;
+  updateObject: (deckId: string, slideId: string, objectId: string, patch: Partial<StageObject>, coalesceKey?: string) => void;
+  removeObject: (deckId: string, slideId: string, objectId: string) => void;
+  duplicateObject: (deckId: string, slideId: string, objectId: string) => void;
+  bringFront: (deckId: string, slideId: string, objectId: string) => void;
+  sendBack: (deckId: string, slideId: string, objectId: string) => void;
+  undo: (deckId: string) => void;
+  redo: (deckId: string) => void;
   getDeck: (id: string) => Deck | undefined;
-  seedDemo: () => void;
 };
+
+const lastCoalesce: Record<string, { key: string; t: number }> = {};
 
 function touch(deck: Deck): Deck {
   return { ...deck, updatedAt: Date.now() };
+}
+
+function mapDeck(decks: Deck[], id: string, fn: (d: Deck) => Deck): Deck[] {
+  return decks.map((d) => (d.id === id ? touch(fn(d)) : d));
+}
+
+function pushHistory(
+  past: Record<string, StageSlide[][]>,
+  deckId: string,
+  slides: StageSlide[],
+  coalesceKey?: string,
+): Record<string, StageSlide[][]> {
+  const now = Date.now();
+  const prev = lastCoalesce[deckId];
+  const stack = past[deckId] || [];
+  if (coalesceKey && prev && prev.key === coalesceKey && now - prev.t < 700) {
+    lastCoalesce[deckId] = { key: coalesceKey, t: now };
+    return past;
+  }
+  lastCoalesce[deckId] = { key: coalesceKey || "", t: now };
+  return { ...past, [deckId]: [...stack, slides].slice(-60) };
 }
 
 export const useDeckStore = create<State>()(
@@ -42,135 +76,232 @@ export const useDeckStore = create<State>()(
     (set, get) => ({
       decks: [],
       hydrated: false,
+      past: {},
+      future: {},
       setHydrated: () => set({ hydrated: true }),
       getDeck: (id) => get().decks.find((d) => d.id === id),
 
-      addDeck: (deck) => set((s) => ({ decks: [deck, ...s.decks] })),
-      importDeck: (deck) => set((s) => ({ decks: [deck, ...s.decks] })),
-
-      deleteDeck: (id) => set((s) => ({ decks: s.decks.filter((d) => d.id !== id) })),
-
-      duplicateDeck: (id) => {
-        const src = get().decks.find((d) => d.id === id);
-        if (!src) return null;
-        const copy = createDeck(
-          `${src.title} (copy)`,
-          src.description,
-          src.theme,
-          src.slides.map((sl) => ({ ...sl, id: `slide_${Math.random().toString(36).slice(2, 10)}` })),
-          { fidelity: src.fidelity, sharedCss: src.sharedCss },
-        );
-        set((s) => ({ decks: [copy, ...s.decks] }));
-        return copy;
+      seedDemo: () => {
+        if (get().decks.length) return;
+        set({ decks: [seedFamilyStage()] });
       },
+
+      addDeck: (deck) => set((s) => ({ decks: [deck, ...s.decks] })),
+      deleteDeck: (id) =>
+        set((s) => ({
+          decks: s.decks.filter((d) => d.id !== id),
+          past: { ...s.past, [id]: [] },
+          future: { ...s.future, [id]: [] },
+        })),
 
       updateDeckMeta: (id, patch) =>
         set((s) => ({
-          decks: s.decks.map((d) => (d.id === id ? touch({ ...d, ...patch }) : d)),
+          decks: mapDeck(s.decks, id, (d) => ({ ...d, ...patch })),
         })),
 
-      setTheme: (id, theme) =>
-        set((s) => ({
-          decks: s.decks.map((d) => (d.id === id ? touch({ ...d, theme }) : d)),
-        })),
+      commitSlides: (deckId, slides, coalesceKey) =>
+        set((s) => {
+          const deck = s.decks.find((d) => d.id === deckId);
+          if (!deck) return s;
+          return {
+            past: pushHistory(s.past, deckId, deck.slides, coalesceKey),
+            future: { ...s.future, [deckId]: [] },
+            decks: mapDeck(s.decks, deckId, (d) => ({ ...d, slides })),
+          };
+        }),
 
-      setSlides: (id, slides) =>
-        set((s) => ({
-          decks: s.decks.map((d) => (d.id === id ? touch({ ...d, slides }) : d)),
-        })),
-
-      addSlide: (deckId, layout = "bullets", afterIndex) =>
-        set((s) => ({
-          decks: s.decks.map((d) => {
-            if (d.id !== deckId) return d;
-            const slide = emptySlide(d.fidelity ? "html" : layout);
-            if (d.fidelity) {
-              slide.htmlMarkup = `<section class="slide"><h2>New slide</h2></section>`;
-            }
-            const slides = [...d.slides];
-            const idx = afterIndex === undefined ? slides.length : afterIndex + 1;
-            slides.splice(idx, 0, slide);
-            return touch({ ...d, slides });
-          }),
-        })),
-
-      removeSlide: (deckId, slideId) =>
-        set((s) => ({
-          decks: s.decks.map((d) => {
-            if (d.id !== deckId || d.slides.length <= 1) return d;
-            return touch({ ...d, slides: d.slides.filter((sl) => sl.id !== slideId) });
-          }),
-        })),
-
-      duplicateSlide: (deckId, slideId) =>
-        set((s) => ({
-          decks: s.decks.map((d) => {
-            if (d.id !== deckId) return d;
-            const i = d.slides.findIndex((sl) => sl.id === slideId);
-            if (i < 0) return d;
-            const copy = {
-              ...d.slides[i]!,
-              id: `slide_${Math.random().toString(36).slice(2, 10)}`,
-            };
-            const slides = [...d.slides];
-            slides.splice(i + 1, 0, copy);
-            return touch({ ...d, slides });
-          }),
-        })),
-
-      updateSlide: (deckId, slideId, patch) =>
-        set((s) => ({
-          decks: s.decks.map((d) => {
-            if (d.id !== deckId) return d;
-            return touch({
-              ...d,
-              slides: d.slides.map((sl) => (sl.id === slideId ? { ...sl, ...patch } : sl)),
-            });
-          }),
-        })),
-
-      reorderSlides: (deckId, from, to) =>
-        set((s) => ({
-          decks: s.decks.map((d) => {
-            if (d.id !== deckId) return d;
-            const slides = [...d.slides];
-            const [item] = slides.splice(from, 1);
-            if (!item) return d;
-            slides.splice(to, 0, item);
-            return touch({ ...d, slides });
-          }),
-        })),
-
-      seedDemo: () => {
-        if (get().decks.length) return;
-        const s1 = emptySlide("title");
-        s1.title = "Pitch like you mean it.";
-        s1.subtitle = "Christman AI · decks that hit";
-        s1.body = "Build it here. Import only when it stays true.";
-        const s2 = emptySlide("bullets");
-        s2.title = "What this is";
-        s2.bullets = [
-          "Native slides you control",
-          "Honest HTML import — no false fidelity claims",
-          "Present mode, export, done",
-        ];
-        const deck = createDeck("Welcome to Pitchcraft", "Your first deck", "voltage", [s1, s2]);
-        set({ decks: [deck] });
+      addSlide: (deckId, afterIndex) => {
+        const id = newId("slide");
+        const deck = get().decks.find((d) => d.id === deckId);
+        if (!deck) return id;
+        const slide = emptySlide(`Slide ${deck.slides.length + 1}`);
+        slide.id = id;
+        const slides = [...deck.slides];
+        const idx = afterIndex === undefined ? slides.length : afterIndex + 1;
+        slides.splice(idx, 0, slide);
+        get().commitSlides(deckId, slides);
+        return id;
       },
+
+      removeSlide: (deckId, slideId) => {
+        const deck = get().decks.find((d) => d.id === deckId);
+        if (!deck || deck.slides.length <= 1) return;
+        get().commitSlides(
+          deckId,
+          deck.slides.filter((sl) => sl.id !== slideId),
+        );
+      },
+
+      duplicateSlide: (deckId, slideId) => {
+        const deck = get().decks.find((d) => d.id === deckId);
+        if (!deck) return;
+        const i = deck.slides.findIndex((sl) => sl.id === slideId);
+        if (i < 0) return;
+        const src = deck.slides[i]!;
+        const copy: StageSlide = {
+          ...JSON.parse(JSON.stringify(src)),
+          id: newId("slide"),
+          name: `${src.name} copy`,
+          objects: src.objects.map((o) => ({ ...o, id: newId("obj") })),
+        };
+        const slides = [...deck.slides];
+        slides.splice(i + 1, 0, copy);
+        get().commitSlides(deckId, slides);
+      },
+
+      reorderSlides: (deckId, from, to) => {
+        const deck = get().decks.find((d) => d.id === deckId);
+        if (!deck) return;
+        const slides = [...deck.slides];
+        const [item] = slides.splice(from, 1);
+        if (!item) return;
+        slides.splice(to, 0, item);
+        get().commitSlides(deckId, slides);
+      },
+
+      setSlideBg: (deckId, slideId, bg) => {
+        const deck = get().decks.find((d) => d.id === deckId);
+        if (!deck) return;
+        get().commitSlides(
+          deckId,
+          deck.slides.map((sl) => (sl.id === slideId ? { ...sl, bg } : sl)),
+        );
+      },
+
+      renameSlide: (deckId, slideId, name) => {
+        const deck = get().decks.find((d) => d.id === deckId);
+        if (!deck) return;
+        get().commitSlides(
+          deckId,
+          deck.slides.map((sl) => (sl.id === slideId ? { ...sl, name } : sl)),
+          `rename-${slideId}`,
+        );
+      },
+
+      addObject: (deckId, slideId, type, at) => {
+        const obj = emptyObject(type, at);
+        const deck = get().decks.find((d) => d.id === deckId);
+        if (!deck) return obj.id;
+        get().commitSlides(
+          deckId,
+          deck.slides.map((sl) =>
+            sl.id === slideId ? { ...sl, objects: [...sl.objects, obj] } : sl,
+          ),
+        );
+        return obj.id;
+      },
+
+      updateObject: (deckId, slideId, objectId, patch, coalesceKey) => {
+        const deck = get().decks.find((d) => d.id === deckId);
+        if (!deck) return;
+        get().commitSlides(
+          deckId,
+          deck.slides.map((sl) =>
+            sl.id !== slideId
+              ? sl
+              : {
+                  ...sl,
+                  objects: sl.objects.map((o) => (o.id === objectId ? { ...o, ...patch } : o)),
+                },
+          ),
+          coalesceKey || `obj-${objectId}`,
+        );
+      },
+
+      removeObject: (deckId, slideId, objectId) => {
+        const deck = get().decks.find((d) => d.id === deckId);
+        if (!deck) return;
+        get().commitSlides(
+          deckId,
+          deck.slides.map((sl) =>
+            sl.id === slideId ? { ...sl, objects: sl.objects.filter((o) => o.id !== objectId) } : sl,
+          ),
+        );
+      },
+
+      duplicateObject: (deckId, slideId, objectId) => {
+        const deck = get().decks.find((d) => d.id === deckId);
+        if (!deck) return;
+        get().commitSlides(
+          deckId,
+          deck.slides.map((sl) => {
+            if (sl.id !== slideId) return sl;
+            const src = sl.objects.find((o) => o.id === objectId);
+            if (!src) return sl;
+            const copy = { ...src, id: newId("obj"), x: src.x + 24, y: src.y + 24 };
+            return { ...sl, objects: [...sl.objects, copy] };
+          }),
+        );
+      },
+
+      bringFront: (deckId, slideId, objectId) => {
+        const deck = get().decks.find((d) => d.id === deckId);
+        if (!deck) return;
+        get().commitSlides(
+          deckId,
+          deck.slides.map((sl) => {
+            if (sl.id !== slideId) return sl;
+            const obj = sl.objects.find((o) => o.id === objectId);
+            if (!obj) return sl;
+            return { ...sl, objects: [...sl.objects.filter((o) => o.id !== objectId), obj] };
+          }),
+        );
+      },
+
+      sendBack: (deckId, slideId, objectId) => {
+        const deck = get().decks.find((d) => d.id === deckId);
+        if (!deck) return;
+        get().commitSlides(
+          deckId,
+          deck.slides.map((sl) => {
+            if (sl.id !== slideId) return sl;
+            const obj = sl.objects.find((o) => o.id === objectId);
+            if (!obj) return sl;
+            return { ...sl, objects: [obj, ...sl.objects.filter((o) => o.id !== objectId)] };
+          }),
+        );
+      },
+
+      undo: (deckId) =>
+        set((s) => {
+          const stack = s.past[deckId] || [];
+          if (!stack.length) return s;
+          const deck = s.decks.find((d) => d.id === deckId);
+          if (!deck) return s;
+          const prev = stack[stack.length - 1]!;
+          return {
+            past: { ...s.past, [deckId]: stack.slice(0, -1) },
+            future: { ...s.future, [deckId]: [...(s.future[deckId] || []), deck.slides].slice(-60) },
+            decks: mapDeck(s.decks, deckId, (d) => ({ ...d, slides: prev })),
+          };
+        }),
+
+      redo: (deckId) =>
+        set((s) => {
+          const stack = s.future[deckId] || [];
+          if (!stack.length) return s;
+          const deck = s.decks.find((d) => d.id === deckId);
+          if (!deck) return s;
+          const next = stack[stack.length - 1]!;
+          return {
+            future: { ...s.future, [deckId]: stack.slice(0, -1) },
+            past: { ...s.past, [deckId]: [...(s.past[deckId] || []), deck.slides].slice(-60) },
+            decks: mapDeck(s.decks, deckId, (d) => ({ ...d, slides: next })),
+          };
+        }),
     }),
     {
-      // v3 → IndexedDB (fidelity imports with data: images exceed localStorage)
-      name: "pitchcraft-decks-v3",
+      name: "christman-stage-v1",
       storage: createJSONStorage(() => idbStorage),
       partialize: (s) => ({ decks: s.decks }),
       onRehydrateStorage: () => (state, error) => {
-        if (error) {
-          console.warn("[pitchcraft] rehydrate failed", error);
-        }
-        // Always clear the loading gate — even if storage was empty or failed.
+        if (error) console.warn("[stage] rehydrate failed", error);
         useDeckStore.getState().setHydrated();
         state?.setHydrated();
       },
     },
   ),
 );
+
+// re-export helpers used by App
+export { createDeck, emptySlide };

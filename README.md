@@ -1,10 +1,10 @@
-# PitchCraft
+# Christman Stage
 
-Fidelity-first pitch deck builder for **The Christman AI Project**.
+Freeform stage builder for **adults** — Everett and the adult kids.
 
-Build native slides in-app, or import authored HTML decks (zip with HTML + `uploads/` media). Present mode, export, and honest image handling — no false “full fidelity” claims when pictures are missing.
+Full-bleed video under your words (CHEFSTAGE-style overlay), drag/resize pieces, big targets, read-aloud, Christman flair. Not a student toy. Not a form panel.
 
-## Quick start
+## Run
 
 ```bash
 npm install
@@ -13,30 +13,31 @@ npm run dev
 
 Open **http://localhost:8080**
 
-```bash
-npm run build    # production build
-npm run preview  # preview production build
-```
+## What you get
 
-## Import a deck
+- **Full stage overlay** — drop a video under everything (`CHEFSTAGE` built in)
+- **Text · Box · Picture · Video** freeform objects
+- **Drag / corner-resize / snap / grid**
+- **Undo · Redo · Present**
+- **Read this slide** (speech synthesis)
+- **SoulForge-branded home** · palette from the Christman stack
 
-1. Zip your slide **HTML together with** the `uploads/` (or images) folder it references.
-2. **Import** → choose that zip.
-3. **Present** → arrow keys / space.
+## Media
 
-HTML-only zips load slides but will prompt for a photos folder if local `uploads/` paths are unresolved.
+Demo overlay lives at:
+
+- `public/media/CHEFSTAGE.mp4`
+- `public/media/CHEFSTAGE-poster.jpg`
+
+Uploads (pictures / video you pick from the device) are stored in IndexedDB as durable `idb:…` refs so they survive refresh. Demo paths under `/media/` stay as plain URLs.
 
 ## Stack
 
-- React 19 + Vite + TypeScript
-- Zustand (persisted via IndexedDB for large fidelity imports)
-- JSZip for package import
+React 19 + Vite + TypeScript · Zustand + IndexedDB (decks + uploaded media)
 
-## Preflight (Python modules)
+## Present
 
-```bash
-python christman_preflight.py
-```
+Present starts on the slide you were editing. Leave show (or Esc) returns you to that slide in the editor.
 
 ## License / ownership
 
